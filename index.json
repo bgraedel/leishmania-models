@@ -403,6 +403,83 @@
       }
     },
     {
+      "id": "leishmania-pose-s",
+      "version": "v1",
+      "task": "pose",
+      "modality": "phase",
+      "framework": "ultralytics",
+      "url": "https://github.com/bgraedel/leishmania-models/releases/download/models-v4/leishmania-pose-yolo26s.pt",
+      "sha256": "8b1e1f7a2d37a23f2bd2513fd1c9116e351840f9e6b387b3f46e1123c1b8a17d",
+      "size": 22212329,
+      "notes": "yolo26s-pose, same data as leishmania-pose v2, 6x fewer parameters; pose mAP50-95 0.93 (93 of 100 epochs). 2026-12-09",
+      "config": {
+        "detection": {
+          "imgsz": 1280,
+          "task": "pose"
+        },
+        "tiling": {
+          "tile": 640
+        },
+        "keypoints": {
+          "nodes": [
+            "Head",
+            "Base",
+            "Flag1",
+            "Flag2",
+            "Flag3",
+            "Flag4",
+            "Flag5",
+            "Tip"
+          ],
+          "edges": [
+            [
+              "Head",
+              "Base"
+            ],
+            [
+              "Base",
+              "Flag1"
+            ],
+            [
+              "Flag1",
+              "Flag2"
+            ],
+            [
+              "Flag2",
+              "Flag3"
+            ],
+            [
+              "Flag3",
+              "Flag4"
+            ],
+            [
+              "Flag4",
+              "Flag5"
+            ],
+            [
+              "Flag5",
+              "Tip"
+            ]
+          ]
+        }
+      },
+      "preprocess": {},
+      "assumes": {
+        "pixel_size_um": [
+          0.065,
+          0.1083,
+          0.1625,
+          0.325
+        ],
+        "magnification": [
+          20.0,
+          40.0,
+          60.0,
+          100.0
+        ]
+      }
+    },
+    {
       "id": "leishmania-seg",
       "version": "v1",
       "task": "segment",
