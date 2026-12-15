@@ -5,6 +5,7 @@
 #     "numpy",
 #     "pillow",
 #     "tifffile",
+#     "nd2>=0.10",
 # ]
 # ///
 """Get a model out of the index, and an image into the shape it was trained on.
@@ -196,29 +197,93 @@ def _unpack(archive: Path, dest: Path) -> None:
     staging.replace(dest)
 
 
-IMAGE_SUFFIXES = (".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp", ".webp")
+IMAGE_SUFFIXES = (".tif", ".tiff", ".nd2", ".png", ".jpg", ".jpeg", ".bmp", ".webp")
 
 _SEQUENCES: dict = {}
 _SIZES: dict = {}
 
 
-def _pages(file: Path) -> tuple:
-    """(how many frames one file holds, how big they are). A non-stack holds one.
+def _open_nd2(file: Path):
+    """An nd2 file, through the `nd2` package, which only an nd2 input needs."""
+    try:
+        import nd2
+    except ImportError:
+        raise SystemExit(f"{file.name}: reading .nd2 needs the nd2 package: "
+                         f"pip install nd2")
+    return nd2.ND2File(file)
 
-    Counted as PAGES, which is what `tifffile.imread(key=...)` indexes and so what
-    `load_image` can read; a series of shape (T, C, Y, X) has T x C pages. The size comes
-    from the header, so a folder can be checked before anything runs over it.
+
+def pick_channel(file: Path, names: list, channel) -> int:
+    """Which of a file's channels `--channel` means, as an index into `names`.
+
+    A name, whatever its case; else a number counted from 0, as frames are; else a part
+    of exactly one name, so `Ph3` finds `100x_Ph3`. Nothing asked for is an answer only
+    where there is one channel: running the wrong one finishes and looks ordinary.
     """
+    have = ", ".join(f"{index} {name}".strip() for index, name in enumerate(names))
+    asked = "" if channel is None else str(channel).strip()
+    if not asked:
+        if len(names) == 1:
+            return 0
+        raise SystemExit(f"{file.name} has {len(names)} channels ({have}); --channel "
+                         f"says which one to run, by name or number")
+    lowered = [name.lower() for name in names]
+    if lowered.count(asked.lower()) == 1:
+        return lowered.index(asked.lower())
+    if asked.isdigit() and int(asked) < len(names):
+        return int(asked)
+    part = [index for index, name in enumerate(lowered) if asked.lower() in name]
+    if len(part) == 1 and not asked.isdigit():
+        return part[0]
+    wrong = "fits several channels of" if len(part) > 1 else "is no channel of"
+    raise SystemExit(f"--channel {asked} {wrong} {file.name}. There is: {have}")
+
+
+def _nd2_frames(file: Path, channel) -> tuple:
+    """`_pages` for an nd2. A frame is one exposure of every channel, in the order they
+    were taken, so positions, time points and z-slices are counted through in turn."""
+    with _open_nd2(file) as handle:
+        names = [item.channel.name for item in (handle.metadata.channels or [])]
+        sizes = dict(handle.sizes)
+        names = names or [""] * sizes.get("C", 1)
+        which = pick_channel(file, names, channel)
+        count = int(handle.attributes.sequenceCount)
+        loops = {axis: size for axis, size in sizes.items() if axis not in "CYXS"}
+        if len(loops) > 1 or set(loops) - {"T"}:
+            print(f"note: {file.name} is "
+                  + " x ".join(f"{axis}{size}" for axis, size in loops.items())
+                  + f". --frames counts all {count} in the order they were taken, the "
+                    f"last axis fastest.")
+        return [(index, which) for index in range(count)], (sizes["Y"], sizes["X"])
+
+
+def _pages(file: Path, channel=None) -> tuple:
+    """(one file's frames as (index, channel) pairs, how big they are). A non-stack
+    holds one.
+
+    In a tif they are PAGES, which is what `tifffile.imread(key=...)` indexes and so what
+    `load_image` can read; a series of shape (T, C, Y, X) has T x C pages, and `channel`
+    keeps the pages of one C. The size comes from the header, so a folder can be checked
+    before anything runs over it.
+    """
+    if file.suffix.lower() == ".nd2":
+        return _nd2_frames(file, channel)
+    channel = None if channel is None or not str(channel).strip() else channel
     if file.suffix.lower() not in (".tif", ".tiff"):
         from PIL import Image
 
+        if channel is not None:
+            raise SystemExit(f"--channel {channel}: {file.name} has no channels to pick "
+                             f"from; that is for .nd2 and multi-channel .tif files")
         with Image.open(file) as handle:  # lazy: reads the header, not the pixels
-            return 1, (handle.height, handle.width)
+            return [(0, None)], (handle.height, handle.width)
     import tifffile
 
     with tifffile.TiffFile(file) as handle:
         count = len(handle.pages)
         size = tuple(handle.pages[0].shape[:2]) if count else (0, 0)
+        if channel is not None:
+            return _tif_channel(file, handle, count, channel), size
         # On a multi-channel file, page 1 is the second CHANNEL of the first time point;
         # the axes say so and are free to read, so say it out loud.
         series = handle.series[0] if handle.series else None
@@ -228,8 +293,29 @@ def _pages(file: Path) -> tuple:
             if channels > 1:
                 print(f"note: {file.name} is {axes}, {channels} channels x "
                       f"{count // channels} time point(s). --frames counts PAGES, so "
-                      f"frame 1 is the second channel, not the second time point.")
-        return count, size
+                      f"frame 1 is the second channel, not the second time point. "
+                      f"--channel runs one channel and counts only its frames.")
+        return [(page, None) for page in range(count)], size
+
+
+def _tif_channel(file: Path, handle, count: int, channel) -> list:
+    """The pages of one channel of a tif, in order. Its channels go by number only."""
+    series = handle.series[0]
+    stacked = [(axis, size) for axis, size in zip(series.axes, series.shape)
+               if axis not in "YXS"]
+    shape = [size for _, size in stacked]
+    axes = [axis for axis, _ in stacked]
+    if "C" not in axes:
+        raise SystemExit(f"--channel {channel}: {file.name} is {series.axes}, with no "
+                         f"channel axis to pick from")
+    if int(np.prod(shape)) != count:
+        raise SystemExit(f"--channel {channel}: {file.name} is {series.axes} "
+                         f"{series.shape} in {count} pages, so which page is which "
+                         f"channel is unclear")
+    at = axes.index("C")
+    which = pick_channel(file, [""] * shape[at], channel)
+    pages = np.moveaxis(np.arange(count).reshape(shape), at, 0)[which]
+    return [(int(page), None) for page in pages.ravel()]
 
 
 def name_order(path: Path):
@@ -248,7 +334,9 @@ def images_in(folder) -> list:
     passed over; a folder with none is refused."""
     folder = Path(folder)
     files = sorted((item for item in folder.iterdir()
-                    if item.is_file() and item.suffix.lower() in IMAGE_SUFFIXES),
+                    if item.is_file() and item.suffix.lower() in IMAGE_SUFFIXES
+                    # macOS leaves a ._name beside a file it copied to a share.
+                    and not item.name.startswith("._")),
                    key=name_order)
     if not files:
         raise SystemExit(f"{folder}: no images here "
@@ -256,8 +344,11 @@ def images_in(folder) -> list:
     return files
 
 
-def frames_in(path) -> list:
-    """Every frame the input offers, as (file, index within that file) pairs.
+def frames_in(path, channel=None) -> list:
+    """Every frame the input offers, as (file, index within that file, channel).
+
+    `channel` is `--channel`: a name or number, see `pick_channel`. The one handed back
+    is its number in an nd2, and None where the index alone says what to read.
 
     A file is its own pages. A folder given here is every image in it, in name order,
     joined into one sequence -- what `--sequence` asks for; `outputs.runs_of` is what
@@ -265,7 +356,8 @@ def frames_in(path) -> list:
     out once per path, since it costs a header read per file.
     """
     path = Path(path)
-    cached = _SEQUENCES.get(str(path))
+    key = (str(path), channel)
+    cached = _SEQUENCES.get(key)
     if cached is not None:
         return cached
     if path.is_dir():
@@ -274,38 +366,44 @@ def frames_in(path) -> list:
         files = [path]
     else:
         raise SystemExit(f"{path}: no such file or folder")
-    counted = [(file, *_pages(file)) for file in files]
+    counted = [(file, *_pages(file, channel)) for file in files]
     # Sizes are recorded off the header read just done, since one stack cannot hold two
     # of them and finding that out at the last frame throws away the whole run.
-    frames = [(file, index) for file, count, _ in counted for index in range(count)]
-    _SEQUENCES[str(path)] = frames
-    _SIZES[str(path)] = [size for _, count, size in counted for _ in range(count)]
+    frames = [(file, *each) for file, held, _ in counted for each in held]
+    _SEQUENCES[key] = frames
+    _SIZES[key] = [size for _, held, size in counted for _ in held]
     return frames
 
 
-def frame_sizes(path) -> list:
+def frame_sizes(path, channel=None) -> list:
     """The (height, width) of every frame the input offers, in the same order.
 
     Read from the headers `frames_in` has already opened, so the outputs can be grouped
     by size before a single frame is run.
     """
-    frames_in(path)
-    return _SIZES[str(Path(path))]
+    frames_in(path, channel)
+    return _SIZES[(str(Path(path)), channel)]
 
 
-def load_image(path, frame: int = 0) -> np.ndarray:
+def load_image(path, frame: int = 0, channel=None) -> np.ndarray:
     """One frame as (H, W, 3) uint8, stretched the way the training data was.
 
     `frame` counts across the whole input: a stack's pages, or a folder's images in name
-    order. See `frames_in`. The 0.05 and 99.95 percentiles are mapped to 0 and 255 --
-    dividing uint16 by 256 instead leaves a flat grey image -- and the grey is repeated
-    across three channels.
+    order. See `frames_in`, for `channel` too. The 0.05 and 99.95 percentiles are mapped
+    to 0 and 255 -- dividing uint16 by 256 instead leaves a flat grey image -- and the
+    grey is repeated across three channels.
     """
-    sequence = frames_in(path)
+    sequence = frames_in(path, channel)
     if not 0 <= frame < len(sequence):
         raise SystemExit(f"frame {frame}: this input has {len(sequence)}")
-    path, page = sequence[frame]
-    if path.suffix.lower() in (".tif", ".tiff"):
+    path, page, which = sequence[frame]
+    if path.suffix.lower() == ".nd2":
+        with _open_nd2(path) as handle:
+            pixels = handle.read_frame(page)  # (C, Y, X), or (Y, X) for one channel
+            if handle.sizes.get("C", 1) > 1:
+                pixels = pixels[which]
+            pixels = np.array(pixels)  # off the memory map, which closes with the file
+    elif path.suffix.lower() in (".tif", ".tiff"):
         import tifffile
         pixels = tifffile.imread(path, key=page)
     else:

@@ -679,7 +679,7 @@ class App:
             return
         image = Path(self.image.get().strip()) if self.image.get().strip() else None
         if image is None or not image.exists():
-            self.say("pick an input first: a .tif stack, an image, or a folder.\n")
+            self.say("pick an input first: an .nd2 or .tif, an image, or a folder.\n")
             return
         if self.output_argv():
             self.here(self.folder.get()).mkdir(parents=True, exist_ok=True)

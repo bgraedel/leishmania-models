@@ -180,11 +180,12 @@ def colour(index: int, label: str, by: str) -> tuple[int, int, int]:
 # Frames
 
 
-def frame_count(path) -> int:
-    """How many frames the input offers: the pages of a stack, or a folder's images."""
+def frame_count(path, channel=None) -> int:
+    """How many frames the input offers: the pages of a stack, or a folder's images.
+    `channel` counts those of one channel."""
     from fetch import frames_in
 
-    return len(frames_in(path))
+    return len(frames_in(path, channel))
 
 
 def default_output(image, model: str) -> Path:
@@ -545,6 +546,14 @@ OUTPUT_SET = (("out", ".png", "overlay"),
               ("rois", "-rois.zip", "ImageJ rois"))
 
 
+def add_channel_argument(parser) -> None:
+    """`--channel`, beside `--frames` wherever that is offered."""
+    parser.add_argument("--channel", default=None,
+                        help="which channel of a multi-channel .nd2 or .tif: a number "
+                             "from 0, or for .nd2 its name or a part of it (Ph3). An "
+                             ".nd2 with several channels has to be told")
+
+
 def add_output_arguments(parser) -> None:
     """The output flags every script shares.
 
@@ -554,6 +563,7 @@ def add_output_arguments(parser) -> None:
     group = parser.add_argument_group("outputs")
     group.add_argument("--frames", default="0",
                        help="which frames: 0, 10-19, 0-99:5, or all")
+    add_channel_argument(group)
     group.add_argument("--color", "--colour", choices=("class", "instance"),
                        default="class",
                        help="a colour per class, or a hue per instance")
@@ -635,7 +645,7 @@ def writers_for(args, image, model: str, classes, numbers: list) -> "Writers":
     """
     from fetch import frame_sizes
 
-    sizes = frame_sizes(image)
+    sizes = frame_sizes(image, getattr(args, "channel", None))
     return Writers(len(numbers), classes, args.color,
                    args.out or default_output(image, model), args.tiff, args.rois,
                    [sizes[number] for number in numbers])

@@ -6,6 +6,7 @@
 #     "numpy",
 #     "pillow",
 #     "tifffile",
+#     "nd2>=0.10",
 #     "tqdm",
 # ]
 # ///
@@ -37,7 +38,8 @@ import argparse
 from pathlib import Path
 
 from fetch import fetch, load_image
-from outputs import frame_count, parse_frames, progress, resolve_classes, runs_of, say
+from outputs import (add_channel_argument, frame_count, parse_frames, progress,
+                     resolve_classes, runs_of, say)
 from run import detect_tiles
 from tiling import (DEFAULT_OVERLAP, assign, cover, describe_cover, imgsz_for,
                     recorded_tile, settings, slices, stitch)
@@ -173,6 +175,7 @@ def arguments() -> argparse.ArgumentParser:
                         help="overlap of the grid this plan's tile count is compared "
                              "against")
     parser.add_argument("--frames", default="0", help="which frames: 0, 10-19, all")
+    add_channel_argument(parser)
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda, mps, 0, ...")
     parser.add_argument("--batch", type=int, default=4)
     add_guide_arguments(parser, switches=False)
@@ -188,11 +191,11 @@ def main(argv: list[str] | None = None) -> int:
                   None if args.device == "auto" else args.device, args.batch,
                   nms=args.guide_nms)
     for job in progress(jobs, "images"):
-        numbers = parse_frames(args.frames, frame_count(job.image))
+        numbers = parse_frames(args.frames, frame_count(job.image, args.channel))
         head = ("" if job.item is None
                 else f"[{job.item[0] + 1}/{job.item[1]}] {job.image.name}, ")
         for number in progress(numbers, "frames", leave=job.item is None):
-            frame = load_image(job.image, number)
+            frame = load_image(job.image, number, args.channel)
             tiles, note, _ = guide.plan(frame, args.tile, args.overlap)
             say(f"{head}frame {number}: {note}")
             if tiles and len(numbers) == 1 and job.item is None:

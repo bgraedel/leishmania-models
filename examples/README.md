@@ -88,6 +88,7 @@ pip install "ultralytics>=8.4.142" tifffile tqdm                   # detect, seg
 pip install torch torchvision transformers scipy pillow tifffile   # mask2former.py
 pip install "cellpose>=4.0.1" scipy                                # cellpose_seg.py
 pip install roifile                                                # for --rois
+pip install "nd2>=0.10"                                            # for .nd2 input
 ```
 
 `mask2former.py` needs both `torchvision` and `scipy`: transformers builds its image
@@ -122,7 +123,7 @@ what the model needs, and the outputs are named after the file.
 
 ## Input
 
-A `.tif` stack, a single image, or a folder. A folder is one run per image in it, in
+An `.nd2` or `.tif`, a single image, or a folder. A folder is one run per image in it, in
 name order -- a file browser's, `frame_2` before `frame_10`, case ignored -- each
 writing its own outputs, named after the image, into the folders `--out`, `--tiff` and
 `--rois` name; see [Outputs](#outputs). Mixed formats are fine; non-images are
@@ -134,6 +135,21 @@ it contributing its pages in turn, so `--frames`, the T axis and the progress al
 across the folder, and one stack and one RoiSet come out.
 
 `--frames` takes `0` (default), `10-19`, `10-`, `0-499:5` or `all`.
+
+`--channel` picks one channel of a multi-channel `.nd2` or `.tif`, and `--frames` then
+counts only its frames:
+
+```bash
+python examples/cellpose_seg.py cells.nd2 --channel Ph3 --frames all
+```
+
+It takes a number, from 0 as frames do, or for an `.nd2` the channel's name or a part of
+it that fits only one: `Ph3` finds `100x_Ph3`. An `.nd2` with several channels is refused
+without it, and the refusal lists them. A `.tif` without it runs its pages as they come,
+channels included, and says so.
+
+In an `.nd2` a frame is one exposure of every channel, in the order they were taken, so a
+file with positions or z-slices counts through those as well as through time.
 
 Frames of different sizes run in one pass, but one stack cannot hold two shapes, so the
 outputs are split per size and suffixed with it:

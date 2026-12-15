@@ -79,7 +79,8 @@ def detect_tiles(model, frame, grid: list, imgsz: int, conf: float, device,
 def run_frames(image, numbers: list, writers, predict, *, tile: int = 0,
                overlap: float = 0.0, how: str = "core", guide=None,
                strict: bool = False, iou: float | None = None,
-               suffix=None, announce=None, epilogue=None, item=None) -> None:
+               suffix=None, announce=None, epilogue=None, item=None,
+               channel=None) -> None:
     """Run `predict` over every frame, and do the same things to what comes back.
 
     `predict(frame, boxes) -> list[Found]` is the model call: `boxes` are tiles
@@ -90,14 +91,15 @@ def run_frames(image, numbers: list, writers, predict, *, tile: int = 0,
 
     `item` is (which, of how many) when this is one image of a folder: the layout line
     then names the image, `announce` speaks for the first image only, and every frame
-    gets one line rather than the first getting its instances listed.
+    gets one line rather than the first getting its instances listed. `channel` is the
+    one `numbers` was counted in.
     """
     warned = False
     batch = item is not None
     head = f"[{item[0] + 1}/{item[1]}] {Path(image).name}: " if batch else ""
     for position, number in progress(list(enumerate(numbers)), "frames",
                                      leave=not batch):
-        frame = load_image(image, number)
+        frame = load_image(image, number, channel)
         boxes = slices(*frame.shape[:2], tile, overlap)
         planned, note, plan = (guide.plan(frame, tile, overlap) if guide
                                else (None, None, None))

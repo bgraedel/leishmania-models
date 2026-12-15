@@ -9,6 +9,7 @@
 #     "scipy",
 #     "pillow",
 #     "tifffile",
+#     "nd2>=0.10",
 #     "roifile",
 #     "opencv-python-headless",
 #     "tqdm",
@@ -313,7 +314,7 @@ def arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("image", type=Path,
-                        help="a .tif stack, a single image, or a FOLDER of images "
+                        help="an .nd2 or .tif, a single image, or a FOLDER of images "
                              "taken in name order")
     parser.add_argument("--id", default=MODEL, help=f"which model; default {MODEL}")
     parser.add_argument("--version", default=None, help="index version; default is the newest")
@@ -439,11 +440,11 @@ def main(argv: list[str] | None = None) -> int:
         return found
 
     for job in progress(jobs, "images"):
-        numbers = parse_frames(args.frames, frame_count(job.image))
+        numbers = parse_frames(args.frames, frame_count(job.image, args.channel))
         writers = writers_for(job, job.image, name, classes, numbers)
         run_frames(job.image, numbers, writers, predict, tile=tile, overlap=overlap,
                    how=how, guide=guide, strict=args.guide_strict, announce=announce,
-                   item=job.item)
+                   item=job.item, channel=args.channel)
     return 0
 
 
